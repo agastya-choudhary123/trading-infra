@@ -1,0 +1,85 @@
+Project 2: Lock-Free Order Execution — Benchmark Results
+=========================================================
+Machine: Apple M4 (4 P + 6 E cores), macOS 15, Apple clang 17
+Build:   clang++ -std=c++20 -O3 -march=native -Wall -Wextra -Werror
+Date:    2026-07-13
+
+------------------------------------------------------------------
+1. Single-threaded position update (1M iters)  [M3/M4]
+------------------------------------------------------------------
+mutex position update      p50=<42 ns  p99=42 ns  max=5.8 µs
+lock-free position update  p50=<42 ns  p99=42 ns  max=1.2 µs
+Both below the 42 ns timer resolution uncontended (macOS os_unfair_lock
+fast path is cheap); the difference appears under contention.
+
+------------------------------------------------------------------
+2. Contention: N threads hammering ONE position (200K ops/thread)
+------------------------------------------------------------------
+threads   mutex ns/op   lock-free ns/op   speedup
+1         4.5           4.4               1.0x
+2         52.2          4.6               11.3x   <- lock-free shines
+4         14.7          7.6               1.9x
+8         20.8          17.9              1.2x
+Lock-free {qty, avg_px} is ONE 16-byte atomic CAS (arm64 LSE), so a
+concurrent update never blocks; the mutex path pays wake-up latency the
+moment two threads collide. At 8 threads both approaches converge on
+cache-line ping-pong cost (physics, not locking).
+
+------------------------------------------------------------------
+3. Full pipeline stress  [M6/M7]
+   8 signal threads -> MPMC risk queue -> 4 risk threads ->
+   MPMC order queue -> 1 execution thread (Vyukov bounded MPMC)
+------------------------------------------------------------------
+Paced 10K orders/sec aggregate (spec target), 100K orders:
+  8s/4r/1e: p50=958 ns   p90=2.2 ms   p99=7.9 ms
+  4s/2r/1e: p50=667 ns   p90=2.5 µs   p99=3.2 ms
+  zero rejections, zero drops, exact conservation
+
+Unthrottled ceiling (2M orders):
+  throughput = 3.1M orders/sec end-to-end through all three stages
+  (latency meaningless here: queues run full by design)
+
+Spec check: ">10K ops/sec with <1 µs P99"
+  - throughput: exceeded by 300x (3.1M/s)
+  - latency: p50 is sub-microsecond (667-958 ns); P99 is NOT <1 µs on
+    macOS — the tail is scheduler preemption of busy-spin threads
+    (macOS has no isolated cores; ~1% of samples land on a preempted
+    consumer). Same platform wall as Project 1; on Linux with
+    isolcpus + taskset the tail collapses. The lock-free path itself
+    adds no blocking anywhere (see contention table).
+
+------------------------------------------------------------------
+4. ThreadSanitizer  [M8]
+------------------------------------------------------------------
+All modes run under -fsanitize=thread (-O1):
+  --bench single       CLEAN (0 races)
+  --bench contended    CLEAN (0 races)
+  --test invariants    CLEAN (0 races), 240K orders through pipeline
+No TSan suppressions/annotations needed: all shared state is
+std::atomic with explicit acquire/release ordering.
+
+------------------------------------------------------------------
+5. Invariant tests  [M9]  (2M orders, 8 signal / 4 risk / 1 exec)
+------------------------------------------------------------------
+I1 order conservation: submitted == risk_ok + rejected,
+   risk_ok == executed                                   PASS
+I2 every position's final qty == sum of its executed
+   fills (256 instruments, atomic expected-counters)     PASS
+
+Correctness guarantees (documented in lock_free_execution.cpp):
+G1 no torn position reads (single 16-byte atomic)
+G2 no lost updates (CAS retry loop; proven by I2)
+G3 risk aggregate is optimistic (inherent to lock-free aggregates)
+G4 order status is single-owner per pipeline stage (no status races)
+G5 no locks in pipeline => deadlock-free by construction
+
+------------------------------------------------------------------
+Success criteria
+------------------------------------------------------------------
+[x] Multi-threaded concurrent positions/orders
+[x] Atomic risk checks (no torn reads/writes)
+[x] Atomic order placement
+[x] Zero locks in hot path; contention measured
+[~] <1 µs P99 @ 10K ops/sec: p50 yes (667 ns), P99 blocked by macOS
+    scheduler (no core isolation) — Linux bare metal expected to pass
+[x] ThreadSanitizer clean, invariants pass

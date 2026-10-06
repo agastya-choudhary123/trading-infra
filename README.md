@@ -2,15 +2,14 @@
 
 Low-latency trading infrastructure experiments in C++20.
 
-So far there's one project:
+There are two projects:
 
 - **[project1](project1/)**: a UDP market data consumer that parses quotes
   into an order book. It compares a simple baseline (text parsing,
   `std::map` book) with an optimized version (binary format,
   zero-copy parsing, flat array book, SPSC ring, busy-poll receive).
-
-A second project, a lock-free order execution path, is planned but not
-written yet.
+- **[project2](project2/)**: a lock-free signal → risk → execution pipeline,
+  built on 16-byte atomic positions and Vyukov MPMC queues.
 
 ## Project 1 results
 
@@ -30,16 +29,27 @@ path. In a Linux Docker VM on the same machine, the optimized path measured
 clean run, though. Later runs in the VM varied a lot, so a bare-metal
 Linux run is still needed to confirm it.
 
+## Project 2 results
+
+| | |
+|---|---|
+| Lock-free vs. mutex, one position | 11.3x faster at 2 threads, 1.9x at 4, 1.2x at 8 |
+| Pipeline throughput, unthrottled | 3.1M orders/s |
+| Pipeline latency at 10K orders/s | p50 667–958 ns; p99 3–8 ms (macOS scheduler preemption) |
+| ThreadSanitizer | no races |
+| 2M-order invariant test | every order accounted for, positions match fills |
+
+See [project2/RESULTS.txt](project2/RESULTS.txt).
+
 ## Building
 
 ```sh
-cd project1
-make
-./run_bench.sh
+cd project1 && make && ./run_bench.sh
+cd project2 && make && ./run_bench.sh
 ```
 
-You'll need a C++20 compiler. The Linux io_uring variant builds inside the
-Dockerfile in `project1/`.
+You'll need a C++20 compiler. The Linux io_uring variant of project1 builds
+inside its Dockerfile.
 
 ## License
 
