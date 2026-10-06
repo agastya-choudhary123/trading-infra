@@ -51,7 +51,7 @@ received=1000000  ring_drops=0  (zero loss)
 proc p50=42 ns  p99=3.7 µs (p99 rises under saturation: RX bursts queue in ring)
 
 ------------------------------------------------------------------
-Success criteria (from PROJECT_1 doc, adjusted for macOS)
+Success criteria (adjusted for macOS)
 ------------------------------------------------------------------
 [x] Ingest UDP, parse into consolidated order book
 [x] Userspace latency target: proc p50 42 ns, p99 250 ns (target was <500 ns P99)
